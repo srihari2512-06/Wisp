@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from wisp.daemon.core import WispDaemon, get_runtime_dir
+from wisp.daemon.tray import TrayIconManager
 
 
 def read_runtime_info() -> Optional[Dict[str, Any]]:
@@ -66,8 +67,9 @@ async def run_daemon(
     p2p_port: int = 0,
     control_port: int = 9477,
     static_dir: Optional[Path] = None,
+    use_tray: bool = True,
 ) -> None:
-    """Run the Wisp daemon in the foreground."""
+    """Run the Wisp daemon in the foreground with optional system tray icon."""
     daemon = WispDaemon(
         device_name=device_name,
         p2p_port=p2p_port,
@@ -91,6 +93,14 @@ async def run_daemon(
     print("==================================================")
     await daemon.start()
 
+    tray = None
+    if use_tray:
+        try:
+            tray = TrayIconManager(daemon)
+            tray.start(asyncio.get_running_loop())
+        except Exception as e:
+            logging.debug("Could not start tray icon: %s", e)
+
     print(f"[*] Device Name : {daemon.device_name}")
     print(f"[*] Session ID  : {daemon.session_id}")
     print(f"[*] P2P Port    : {daemon.transport.actual_port}")
@@ -100,11 +110,13 @@ async def run_daemon(
     print("[*] Press Ctrl+C to stop.\n")
 
     try:
-        while not stop_event.is_set():
+        while not stop_event.is_set() and daemon._running:
             await asyncio.sleep(0.5)
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
+        if tray:
+            tray.stop()
         await daemon.stop()
         print("[*] Wisp daemon stopped.")
 
@@ -126,6 +138,7 @@ def cmd_start(args: argparse.Namespace) -> None:
                 p2p_port=args.port,
                 control_port=args.control_port,
                 static_dir=static_dir,
+                use_tray=not args.no_tray,
             )
         )
     except KeyboardInterrupt:
@@ -322,6 +335,7 @@ def main() -> None:
     p_start.add_argument("--name", type=str, default=None, help="Custom device name")
     p_start.add_argument("--port", type=int, default=0, help="P2P transport port (0 for auto)")
     p_start.add_argument("--control-port", type=int, default=9477, help="Local control port (default: 9477)")
+    p_start.add_argument("--no-tray", action="store_true", help="Disable system tray icon")
     p_start.add_argument("-v", "--verbose", action="store_true", help="Enable verbose debug logging")
 
     # wisp peers

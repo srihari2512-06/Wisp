@@ -48,6 +48,11 @@ class WispDaemon:
         self.device_name: str = device_name or socket.gethostname()
         self.p2p_port: int = p2p_port
         self.control_port: int = control_port
+        if static_dir is None:
+            pkg_dir = Path(__file__).resolve().parent.parent
+            dash_path = pkg_dir / "dashboard"
+            if dash_path.exists():
+                static_dir = dash_path
         self.static_dir: Optional[Path] = static_dir
         self.on_payload_callback = on_payload_callback
         self.on_message_callback = on_message_callback

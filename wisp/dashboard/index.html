@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WISP // Ephemeral LAN Sync</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Fullscreen Radar Canvas -->
+  <canvas id="radar-canvas"></canvas>
+
+  <!-- Top HUD Header -->
+  <header class="hud-header">
+    <div class="hud-brand">
+      <span class="signal-dot"></span>
+      <span class="brand-title">WISP</span>
+      <span class="brand-version">v0.1.0</span>
+      <span class="brand-tag">ZERO-KNOWLEDGE LAN SYNC</span>
+    </div>
+    <div class="hud-status">
+      <div class="status-item">
+        <span class="label">NODE:</span>
+        <span class="value" id="node-name">CONNECTING...</span>
+      </div>
+      <div class="status-item">
+        <span class="label">SESSION:</span>
+        <span class="value monospace" id="session-id">--------</span>
+      </div>
+      <div class="status-item">
+        <span class="label">CRYPTO:</span>
+        <span class="value tag-green">AES-256-GCM / X25519</span>
+      </div>
+      <div class="status-item">
+        <span class="label">PEERS:</span>
+        <span class="value" id="peer-count">0</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Decaying Ephemeral Activity Log (Top-Right) -->
+  <aside class="decay-log-container" id="decay-log">
+    <!-- Decaying entries inserted here dynamically -->
+  </aside>
+
+  <!-- Hexagonal Pairing Token Overlay -->
+  <div class="pairing-modal-backdrop" id="pairing-modal" style="display: none;">
+    <div class="hex-modal-content">
+      <div class="hex-glow-frame">
+        <svg class="hex-svg" viewBox="0 0 200 230">
+          <polygon points="100,5 195,58 195,172 100,225 5,172 5,58" class="hex-poly-bg" />
+          <polygon points="100,5 195,58 195,172 100,225 5,172 5,58" class="hex-poly-border" />
+        </svg>
+        <div class="hex-inner-content">
+          <div class="hex-status-tag" id="hex-status">VERIFICATION CODE</div>
+          <div class="hex-peer-name" id="hex-peer-name">Device Name</div>
+          <div class="hex-code-display" id="hex-code">000 000</div>
+          <div class="hex-notice">Confirm code matches exactly on peer device</div>
+        </div>
+      </div>
+      <div class="hex-actions">
+        <button class="btn btn-confirm" id="btn-hex-confirm">CONFIRM PAIRING</button>
+        <button class="btn btn-reject" id="btn-hex-reject">REJECT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Peer Action Card / Direct Send Drawer -->
+  <div class="peer-drawer" id="peer-drawer" style="display: none;">
+    <div class="drawer-header">
+      <div class="drawer-peer-info">
+        <span class="drawer-peer-status-dot"></span>
+        <span class="drawer-peer-name" id="drawer-peer-name">Target Device</span>
+        <span class="drawer-peer-ip" id="drawer-peer-ip">192.168.1.x</span>
+      </div>
+      <button class="drawer-close" id="btn-close-drawer">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-state-badge" id="drawer-state-badge">UNPAIRED</div>
+      <div class="drawer-send-box">
+        <textarea id="drawer-text-input" placeholder="Type text, secret, or API key to send directly into peer's clipboard..." rows="3"></textarea>
+        <div class="drawer-actions">
+          <button class="btn btn-primary" id="btn-drawer-send">ENCRYPT & SEND</button>
+          <button class="btn btn-secondary" id="btn-drawer-send-clipboard">SEND LOCAL CLIPBOARD</button>
+          <button class="btn btn-warning" id="btn-drawer-pair" style="display: none;">VERIFY PAIRING</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom HUD Quick Control Bar -->
+  <footer class="hud-footer">
+    <div class="footer-left">
+      <button class="btn btn-hud" id="btn-quick-sync-clipboard">
+        <svg class="icon" viewBox="0 0 24 24" width="14" height="14">
+          <path fill="currentColor" d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 16H5V5h2v3h10V5h2v14z"/>
+        </svg>
+        SYNC CLIPBOARD (SPACE)
+      </button>
+      <span class="drag-hint">Tip: Click or drop text onto any blip to transmit</span>
+    </div>
+    <div class="footer-right">
+      <span class="network-badge" id="ws-status">LAN: CONNECTED</span>
+    </div>
+  </footer>
+
+  <script src="radar.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

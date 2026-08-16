@@ -57,7 +57,6 @@ class ControlServer:
                 self.requested_port,
                 process_request=self._handle_http_request,
             )
-            self.actual_port = self.requested_port
         except OSError:
             # Fallback to random free port
             self._server = await websockets.serve(
@@ -66,9 +65,10 @@ class ControlServer:
                 0,
                 process_request=self._handle_http_request,
             )
-            for sock in self._server.sockets:
-                self.actual_port = sock.getsockname()[1]
-                break
+
+        for sock in self._server.sockets:
+            self.actual_port = sock.getsockname()[1]
+            break
 
         self._running = True
         logger.info("Local control server listening on http://127.0.0.1:%d", self.actual_port)
@@ -175,7 +175,7 @@ class ControlServer:
             body = json.dumps(self.daemon.get_status()).encode("utf-8")
             return (
                 http.HTTPStatus.OK,
-                [("Content-Type", "application/json")] + cors_headers,
+                [("Content-Type", "application/json"), ("Content-Length", str(len(body))), ("Connection", "close")] + cors_headers,
                 body,
             )
 
@@ -184,7 +184,7 @@ class ControlServer:
             body = json.dumps({"peers": peers_list}).encode("utf-8")
             return (
                 http.HTTPStatus.OK,
-                [("Content-Type", "application/json")] + cors_headers,
+                [("Content-Type", "application/json"), ("Content-Length", str(len(body))), ("Connection", "close")] + cors_headers,
                 body,
             )
 
@@ -194,7 +194,7 @@ class ControlServer:
             # Protect against directory traversal
             try:
                 resolved = file_path.resolve()
-                if resolved.is_relative_to(self.static_dir.resolve()) and resolved.is_file():
+                if resolved.is_file() and resolved.is_relative_to(self.static_dir.resolve()):
                     content_type = "text/plain"
                     suffix = resolved.suffix.lower()
                     if suffix == ".html":
@@ -214,15 +214,16 @@ class ControlServer:
                         file_data = f.read()
                     return (
                         http.HTTPStatus.OK,
-                        [("Content-Type", content_type)],
+                        [("Content-Type", content_type), ("Content-Length", str(len(file_data))), ("Connection", "close")],
                         file_data,
                     )
             except Exception as e:
                 logger.debug("Error serving static file: %s", e)
 
         # Fallback default response
+        fallback_body = json.dumps({"status": "running", "daemon": self.daemon.session_id}).encode("utf-8")
         return (
             http.HTTPStatus.OK,
-            [("Content-Type", "application/json")] + cors_headers,
-            json.dumps({"status": "running", "daemon": self.daemon.session_id}).encode("utf-8"),
+            [("Content-Type", "application/json"), ("Content-Length", str(len(fallback_body))), ("Connection", "close")] + cors_headers,
+            fallback_body,
         )
