@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wisp"
+version = "0.1.0"
+description = "Ephemeral Local-Net Zero-Knowledge Clipboard Sync"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Wisp Project" }
+]
+dependencies = [
+    "zeroconf>=0.130.0",
+    "websockets>=12.0",
+    "cryptography>=42.0.0",
+    "pyperclip>=1.8.2",
+    "pystray>=0.19.5",
+    "Pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+]
+
+[project.scripts]
+wisp = "wisp.daemon.cli:main"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
