@@ -115,7 +115,6 @@ async def test_two_daemons_discovery_and_messaging() -> None:
                 break
             await asyncio.sleep(0.1)
 
-        # In case mDNS is constrained on Windows loopback, manually link if not already found
         if daemon_b.session_id not in daemon_a.discovery.peers:
             daemon_a.discovery.peers[daemon_b.session_id] = Peer(
                 id=daemon_b.session_id,
@@ -132,13 +131,16 @@ async def test_two_daemons_discovery_and_messaging() -> None:
                 port=daemon_a.transport.actual_port,
             )
 
-        # Send from A -> B
-        res_a_to_b = await daemon_a.send_message("Beta-Node", "Hello Beta from Alpha!")
+        # Send unencrypted (Phase 1 mode) from A -> B
+        res_a_to_b = await daemon_a.send_message("Beta-Node", "Hello Beta from Alpha!", encrypted=False)
         assert res_a_to_b["success"] is True
 
-        # Send from B -> A
-        res_b_to_a = await daemon_b.send_message("Alpha-Node", "Hello Alpha from Beta!")
+        # Send unencrypted from B -> A
+        res_b_to_a = await daemon_b.send_message("Alpha-Node", "Hello Alpha from Beta!", encrypted=False)
         assert res_b_to_a["success"] is True
+
+        # Allow async delivery
+        await asyncio.sleep(0.2)
 
         # Verify messages arrived verbatim
         assert any(msg[2] == "Hello Beta from Alpha!" for msg in received_b)

@@ -19,7 +19,7 @@ from wisp.daemon.core import WispDaemon, get_runtime_dir
 
 
 def read_runtime_info() -> Optional[Dict[str, Any]]:
-    """Read the running daemon's runtime state from ~/.wisp/daemon.json."""
+    """Read running daemon runtime state from ~/.wisp/daemon.json."""
     runtime_file = get_runtime_dir() / "daemon.json"
     if not runtime_file.exists():
         return None
@@ -81,7 +81,6 @@ async def run_daemon(
         print("\n[*] Shutting down Wisp daemon...")
         stop_event.set()
 
-    # Register OS signal handlers if supported
     if sys.platform != "win32":
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -96,6 +95,7 @@ async def run_daemon(
     print(f"[*] Session ID  : {daemon.session_id}")
     print(f"[*] P2P Port    : {daemon.transport.actual_port}")
     print(f"[*] Dashboard   : http://127.0.0.1:{daemon.control.actual_port}")
+    print(f"[*] Public Key  : {daemon.keypair.public_bytes[:8].hex()}... (ephemeral X25519)")
     print("[*] Status      : Listening for peers on local network...")
     print("[*] Press Ctrl+C to stop.\n")
 
@@ -115,7 +115,6 @@ def cmd_start(args: argparse.Namespace) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    # Find dashboard directory if exists
     pkg_dir = Path(__file__).resolve().parent.parent
     dashboard_dir = pkg_dir / "dashboard"
     static_dir = dashboard_dir if dashboard_dir.exists() else None
@@ -146,14 +145,83 @@ def cmd_peers(args: argparse.Namespace) -> None:
         return
 
     print(f"\n--- Discovered Peers ({len(peers)}) ---")
-    header = f"{'DEVICE NAME':<20} {'SESSION ID':<12} {'ADDRESS':<22} {'PAIRED':<8} {'STATE':<10}"
+    header = f"{'DEVICE NAME':<20} {'SESSION ID':<12} {'ADDRESS':<22} {'CODE':<10} {'STATUS':<14}"
     print(header)
     print("-" * len(header))
     for p in peers:
-        paired_str = "[YES]" if p.get("is_paired") else "[NO]"
+        code_str = p.get("pairing_code") or "------"
+        status = p.get("state", "discovered").upper()
+        if p.get("is_paired"):
+            status = "PAIRED"
         addr = f"{p.get('ip')}:{p.get('port')}"
-        print(f"{p.get('name', 'Unknown'):<20} {p.get('id', ''):<12} {addr:<22} {paired_str:<8} {p.get('state', ''):<10}")
+        print(f"{p.get('name', 'Unknown'):<20} {p.get('id', ''):<12} {addr:<22} {code_str:<10} {status:<14}")
     print()
+
+
+def cmd_confirm(args: argparse.Namespace) -> None:
+    """Handle `wisp confirm <peer-name>`."""
+    runtime = read_runtime_info()
+    if not runtime:
+        print("[!] No active Wisp daemon found. Start one with: wisp start")
+        sys.exit(1)
+
+    async def _confirm_via_ws() -> None:
+        import websockets
+
+        control_port = runtime["control_port"]
+        ws_url = f"ws://127.0.0.1:{control_port}"
+        try:
+            async with websockets.connect(ws_url) as ws:
+                await ws.recv()
+                req = {"action": "confirm", "to": args.peer}
+                await ws.send(json.dumps(req))
+                resp_raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                resp = json.loads(resp_raw)
+                data = resp.get("data", {})
+                if data.get("success"):
+                    code = data.get("code", "")
+                    if data.get("is_paired"):
+                        print(f"[+] Pair verified! Code: {code}. Connection with '{args.peer}' is now SECURE and PAIRED.")
+                    else:
+                        print(f"[*] Pairing confirmed locally. Code: {code}. Waiting for confirmation on '{args.peer}'...")
+                else:
+                    print(f"[!] Pairing failed: {data.get('error', 'Unknown error')}")
+        except Exception as e:
+            print(f"[!] Error: {e}")
+            sys.exit(1)
+
+    asyncio.run(_confirm_via_ws())
+
+
+def cmd_reject(args: argparse.Namespace) -> None:
+    """Handle `wisp reject <peer-name>`."""
+    runtime = read_runtime_info()
+    if not runtime:
+        print("[!] No active Wisp daemon found. Start one with: wisp start")
+        sys.exit(1)
+
+    async def _reject_via_ws() -> None:
+        import websockets
+
+        control_port = runtime["control_port"]
+        ws_url = f"ws://127.0.0.1:{control_port}"
+        try:
+            async with websockets.connect(ws_url) as ws:
+                await ws.recv()
+                req = {"action": "reject", "to": args.peer}
+                await ws.send(json.dumps(req))
+                resp_raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                resp = json.loads(resp_raw)
+                data = resp.get("data", {})
+                if data.get("success"):
+                    print(f"[*] Pairing with '{args.peer}' rejected.")
+                else:
+                    print(f"[!] Error: {data.get('error')}")
+        except Exception as e:
+            print(f"[!] Error: {e}")
+            sys.exit(1)
+
+    asyncio.run(_reject_via_ws())
 
 
 def cmd_send(args: argparse.Namespace) -> None:
@@ -182,7 +250,6 @@ def cmd_send(args: argparse.Namespace) -> None:
         print("[!] Error: You must provide text or use --clipboard")
         sys.exit(1)
 
-    # Use websocket control client or HTTP API
     async def _send_via_ws() -> None:
         import websockets
 
@@ -190,9 +257,7 @@ def cmd_send(args: argparse.Namespace) -> None:
         ws_url = f"ws://127.0.0.1:{control_port}"
         try:
             async with websockets.connect(ws_url) as ws:
-                # Wait for init
                 await ws.recv()
-                # Send action
                 req = {
                     "action": "send",
                     "to": args.to,
@@ -200,13 +265,15 @@ def cmd_send(args: argparse.Namespace) -> None:
                     "clipboard": is_clipboard,
                 }
                 await ws.send(json.dumps(req))
-                resp_raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                resp_raw = await asyncio.wait_for(ws.recv(), timeout=6.0)
                 resp = json.loads(resp_raw)
                 data = resp.get("data", {})
                 if data.get("success"):
-                    print(f"[+] Payload successfully delivered to '{args.to}'.")
+                    print(f"[+] Encrypted payload delivered securely to '{args.to}'.")
                 else:
                     print(f"[!] Send failed: {data.get('error', 'Unknown error')}")
+                    if data.get("pairing_required"):
+                        print(f"[*] Run: wisp confirm {args.to}")
         except Exception as e:
             print(f"[!] Error communicating with daemon: {e}")
             sys.exit(1)
@@ -260,6 +327,14 @@ def main() -> None:
     # wisp peers
     subparsers.add_parser("peers", help="List discovered peers on local network")
 
+    # wisp confirm <peer>
+    p_conf = subparsers.add_parser("confirm", help="Confirm pairing verification code with a peer")
+    p_conf.add_argument("peer", help="Peer device name or session ID")
+
+    # wisp reject <peer>
+    p_rej = subparsers.add_parser("reject", help="Reject pairing with a peer")
+    p_rej.add_argument("peer", help="Peer device name or session ID")
+
     # wisp send
     p_send = subparsers.add_parser("send", help="Send text or clipboard payload to a peer")
     p_send.add_argument("text", nargs="?", default="", help="Text payload to send")
@@ -278,6 +353,10 @@ def main() -> None:
         cmd_start(args)
     elif args.command == "peers":
         cmd_peers(args)
+    elif args.command == "confirm":
+        cmd_confirm(args)
+    elif args.command == "reject":
+        cmd_reject(args)
     elif args.command == "send":
         cmd_send(args)
     elif args.command == "status":

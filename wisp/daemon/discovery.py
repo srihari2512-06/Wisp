@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import socket
-import uuid
 from typing import Callable, Dict, List, Optional
 
 from zeroconf import IPVersion, ServiceInfo, ServiceStateChange
@@ -22,7 +22,6 @@ def get_local_ip() -> str:
     """Determine the primary local IPv4 address of this machine."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        # Doesn't actually send packets, just determines routing
         s.connect(("10.255.255.255", 1))
         ip = s.getsockname()[0]
     except Exception:
@@ -40,6 +39,7 @@ class DiscoveryService:
         session_id: str,
         device_name: str,
         port: int,
+        public_key: Optional[bytes] = None,
         ip: Optional[str] = None,
         on_peer_added: Optional[Callable[[Peer], None]] = None,
         on_peer_removed: Optional[Callable[[str], None]] = None,
@@ -48,6 +48,7 @@ class DiscoveryService:
         self.session_id: str = session_id
         self.device_name: str = device_name
         self.port: int = port
+        self.public_key: Optional[bytes] = public_key
         self.ip: str = ip or get_local_ip()
         self.peers: Dict[str, Peer] = {}
 
@@ -74,22 +75,25 @@ class DiscoveryService:
         self._loop = asyncio.get_running_loop()
         self._azc = AsyncZeroconf(ip_version=IPVersion.V4Only)
 
-        # Build ServiceInfo for mDNS advertising
         try:
             packed_ip = socket.inet_aton(self.ip)
         except OSError:
             packed_ip = socket.inet_aton("127.0.0.1")
+
+        properties: Dict[bytes, bytes] = {
+            b"name": self.device_name.encode("utf-8"),
+            b"id": self.session_id.encode("utf-8"),
+            b"v": b"1",
+        }
+        if self.public_key:
+            properties[b"pk"] = base64.b64encode(self.public_key)
 
         self._service_info = ServiceInfo(
             type_=SERVICE_TYPE,
             name=self.service_name,
             addresses=[packed_ip],
             port=self.port,
-            properties={
-                b"name": self.device_name.encode("utf-8"),
-                b"id": self.session_id.encode("utf-8"),
-                b"v": b"1",
-            },
+            properties=properties,
         )
 
         logger.info(
@@ -101,7 +105,6 @@ class DiscoveryService:
         )
         await self._azc.async_register_service(self._service_info)
 
-        # Start browser for discovering peers
         self._browser = AsyncServiceBrowser(
             self._azc.zeroconf,
             SERVICE_TYPE,
@@ -177,11 +180,12 @@ class DiscoveryService:
             properties = info.properties
             raw_id = properties.get(b"id")
             raw_name = properties.get(b"name")
+            raw_pk = properties.get(b"pk")
+
             if not raw_id:
                 return
 
             peer_id = raw_id.decode("utf-8", errors="replace")
-            # Don't register self as a peer
             if peer_id == self.session_id:
                 return
 
@@ -191,7 +195,13 @@ class DiscoveryService:
                 else f"Wisp-{peer_id[:6]}"
             )
 
-            # Determine best IP address
+            peer_pk = None
+            if raw_pk:
+                try:
+                    peer_pk = base64.b64decode(raw_pk)
+                except Exception:
+                    pass
+
             addresses = info.parsed_scoped_addresses()
             if not addresses:
                 return
@@ -203,6 +213,8 @@ class DiscoveryService:
                 peer.name = peer_name
                 peer.ip = peer_ip
                 peer.port = peer_port
+                if peer_pk:
+                    peer.public_key = peer_pk
                 peer.update_seen()
                 if self.on_peer_updated:
                     self.on_peer_updated(peer)
@@ -212,6 +224,7 @@ class DiscoveryService:
                     name=peer_name,
                     ip=peer_ip,
                     port=peer_port,
+                    public_key=peer_pk,
                 )
                 self.peers[peer_id] = peer
                 logger.info("Discovered peer: %s (%s at %s:%d)", peer.name, peer.id, peer.ip, peer.port)
@@ -219,7 +232,6 @@ class DiscoveryService:
                     self.on_peer_added(peer)
 
         elif state_change == ServiceStateChange.Removed:
-            # Extract peer_id from service name (format: {session_id}._wisp._tcp.local.)
             prefix = name.split(".")[0]
             if prefix in self.peers:
                 removed_peer = self.peers.pop(prefix)
